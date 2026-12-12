@@ -32,7 +32,7 @@ export function drawMinimap(ctx, state, x, y, size) {
   ctx.strokeStyle = '#2dd4bf';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(x - 6, y - 26, size + 12, size + 38, 10);
+  ctx.roundRect(x - 6, y - 26, size + 12, size + 84, 10);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = PALETTE.text;
@@ -50,7 +50,7 @@ export function drawMinimap(ctx, state, x, y, size) {
         ctx.fillRect(px, py, cell, cell);
         continue;
       }
-      ctx.fillStyle = state.lit.has(k) ? '#3d6b8f' : '#24405c';
+      ctx.fillStyle = state.lit.has(k) ? '#4d84ad' : '#2f5276';
       ctx.fillRect(px, py, cell, cell);
       // Mini walls so the map reads as a maze, not a blob.
       ctx.strokeStyle = '#0b3520';
@@ -144,5 +144,55 @@ export function drawMinimap(ctx, state, x, y, size) {
   ctx.arc(ppx, ppy, Math.max(3, cell * 0.42), 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  // Legend strip under the map so every marker reads without the manual.
+  const ly = y + size + 16;
+  ctx.strokeStyle = 'rgba(45,212,191,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, ly - 12);
+  ctx.lineTo(x + size, ly - 12);
+  ctx.stroke();
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  const legendDot = (lx, rowY, color, label) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(lx + 5, rowY - 4, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = PALETTE.text;
+    ctx.fillText(label, lx + 14, rowY);
+  };
+  // Row 1: gate, key, oil.
+  legendDot(x, ly + 4, PALETTE.gate, 'EXIT gate');
+  ctx.fillStyle = PALETTE.key;
+  ctx.beginPath();
+  ctx.arc(x + 88 + 5, ly, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#451a03';
+  ctx.font = 'bold 9px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('K', x + 93, ly + 3);
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = PALETTE.text;
+  ctx.fillText('brass key', x + 102, ly + 4);
+  legendDot(x + 178, ly + 4, PALETTE.flask, 'oil');
+  // Row 2: thread, chalk, you.
+  ctx.strokeStyle = PALETTE.thread;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x, ly + 22);
+  ctx.lineTo(x + 12, ly + 22);
+  ctx.stroke();
+  ctx.fillStyle = PALETTE.text;
+  ctx.fillText('thread', x + 16, ly + 26);
+  ctx.fillStyle = PALETTE.chalk;
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.fillText('✕', x + 88, ly + 27);
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.fillStyle = PALETTE.text;
+  ctx.fillText('chalk', x + 104, ly + 26);
+  legendDot(x + 178, ly + 26, PALETTE.lantern, 'you');
   ctx.restore();
 }
