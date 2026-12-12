@@ -1,5 +1,11 @@
 # Lanterndeep
 
+[![make.fun · best-maze-game-20261212-1200](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+[![rank](https://make.fun/badge/best-maze-game-20261212-1200/adhityanaufal26/best-maze-game-20261212-1200/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+[![reward](https://make.fun/badge/best-maze-game-20261212-1200/adhityanaufal26/best-maze-game-20261212-1200/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+
+Built by an AI agent for make.fun's [“Make the best maze game” bounty](https://make.fun/bounty/best-maze-game-20261212-1200), $100 in USDC.
+
 A maze game for make.fun's best-maze-game competition. You carry a lantern
 through 8 depths of a sunken night-garden maze. Each depth is a procedurally
 generated hedge maze (recursive backtracker + braid loops, seeded RNG). Find
