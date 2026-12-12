@@ -23,6 +23,10 @@ function stageDepth(state, depth, seed) {
   state.lit = new Set();
   state.gateSeen = false;
   state.keySeen = false;
+  state.floaters = [];
+  state.keyFlash = null;
+  state.callout = '';
+  state.calloutTimer = 0;
   state.lanternRadius = lanternRadius(state.player.oil);
   computeVisibility(state);
   state.camera.x = state.player.fx + 0.5;
@@ -112,35 +116,61 @@ function snapCamera(state) {
 function presetPlay(state, seed) {
   const rng = stageDepth(state, 3, seed);
   exploreUntil(state, 42, rng);
-  // Visit the gate so it is discovered, then head back toward the key and
-  // stop with the key lit ahead and the gate beacon pointing back.
-  walkTo(state, state.maze.gate.x, state.maze.gate.y);
+  // Cover staging: the glowing EXIT gate itself must sit in the main view.
+  // The gate (12,0) and key (5,12) are 12 cells apart vertically, so one
+  // 720p frame cannot hold both clear of the HUD bars; the key therefore
+  // reads on the minimap (gold K) while gate + chasing wisp + player +
+  // thread + chalk + a flask pickup all read in the world.
+  const gate = state.maze.gate;
   const key = state.maze.key;
+  walkTo(state, gate.x, gate.y); // discover the gate
   walkTo(state, key.x, key.y, (cell) => {
     const d = bfsDistances(state.maze, cell.x, cell.y)[key.y][key.x];
-    return d <= 3 && exploredPercent(state) >= 50;
+    return d <= 2; // key lit and seen, not yet picked up
+  });
+  const flask = state.maze.flasks[0];
+  if (flask) walkTo(state, flask.x, flask.y); // route passes the oil flask
+  walkTo(state, gate.x, gate.y, (cell) => {
+    const d = bfsDistances(state.maze, cell.x, cell.y)[gate.y][gate.x];
+    return d <= 3; // stop close: gate fully lit ahead of the player
   });
   state.player.oil = 68;
   state.lanternRadius = lanternRadius(state.player.oil);
   computeVisibility(state);
   state.player.threadOn = true;
-  placeWispNearPlayer(state, 4);
+  // Thread capacity is 170: keep the staged trail inside it.
+  state.player.trail = state.player.trail.slice(-168);
+  // Two chalk marks near the player so the cover shows the marking tool.
+  const trail = state.player.trail;
+  state.player.chalk = [trail[trail.length - 9], trail[trail.length - 18]]
+    .filter(Boolean)
+    .map((c) => ({ x: c.x, y: c.y }));
+  // Pickup text at the flask on the gate row, clear of the wisp.
+  const gateFlask = state.maze.flasks[1] || flask;
+  if (gateFlask) {
+    state.floaters = [{ x: gateFlask.x, y: gateFlask.y, text: '+35 OIL', color: '#ffb347', age: 0.3 }];
+  }
+  placeWispNearPlayer(state, 3);
   state.depthTime = 64.2;
   state.runTime = 187.4;
   state.totalSteps = 412;
   state.player.steps = 148;
   state.score = 3420;
   state.totalHits = 0;
-  snapCamera(state);
-  // Nudge the frame toward the explored maze so the cover reads dense.
-  state.camera.x += 1.1;
-  state.camera.y += 0.7;
+  // Frame between player and gate: gate upper-centre, clear of the
+  // minimap (right) and the top HUD bar.
+  state.camera.x = (state.player.fx + 0.5) * 0.6 + (gate.x + 0.5) * 0.4;
+  state.camera.y = (state.player.fy + 0.5) * 0.55 + (gate.y + 0.5) * 0.45;
+  state.camera.y = Math.min(state.camera.y, gate.y + 5.2);
   state.screen = 'playing';
 }
 
 function presetTools(state, seed) {
   const rng = stageDepth(state, 3, seed);
   exploreUntil(state, 38, rng);
+  // Route via an oil flask first so the pickup moment can be staged.
+  const flask = state.maze.flasks[0];
+  if (flask) walkTo(state, flask.x, flask.y);
   // End standing at the locked gate without the key, thread trailing home.
   const gate = state.maze.gate;
   const path = findPath(state.maze, state.player.gx, state.player.gy, gate.x, gate.y);
@@ -167,6 +197,9 @@ function presetTools(state, seed) {
   state.lanternRadius = lanternRadius(state.player.oil);
   computeVisibility(state);
   placeWispNearPlayer(state, 4);
+  if (flask) {
+    state.floaters = [{ x: flask.x, y: flask.y, text: '+35 OIL', color: '#ffb347', age: 0.3 }];
+  }
   state.callout = 'Gate locked — find the brass key';
   state.calloutTimer = 999;
   state.depthTime = 81.6;
@@ -181,6 +214,23 @@ function presetTools(state, seed) {
 function presetWin(state, seed) {
   const rng = stageDepth(state, 8, seed);
   exploreUntil(state, 30, rng);
+  // Stage a genuinely finished run: key fetched, final gate reached, so
+  // the dimmed HUD behind the win panel reads KEY used / run complete.
+  const key = state.maze.key;
+  const gate = state.maze.gate;
+  if (key) {
+    walkTo(state, key.x, key.y, (cell) => bfsDistances(state.maze, cell.x, cell.y)[key.y][key.x] <= 1);
+  }
+  walkTo(state, gate.x, gate.y, (cell) => bfsDistances(state.maze, cell.x, cell.y)[gate.y][gate.x] <= 2);
+  state.player.hasKey = true;
+  state.keySeen = true;
+  state.gateSeen = true;
+  // Thread capacity is 170: keep the staged trail inside it.
+  state.player.trail = state.player.trail.slice(-160);
+  state.player.threadOn = true;
+  state.player.oil = 43;
+  state.lanternRadius = lanternRadius(state.player.oil);
+  computeVisibility(state);
   state.runTime = 612.3;
   state.depthTime = 188.4;
   state.totalSteps = 1894;
