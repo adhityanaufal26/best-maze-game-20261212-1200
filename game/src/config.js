@@ -7,12 +7,12 @@ export const CELL = 52;
 export const PALETTE = {
   bgDeep: '#071018',
   bgPanel: '#0d1d2e',
-  floorA: '#243c56',
-  floorB: '#1e3249',
-  floorEdge: '#0c1a28',
-  hedge: '#14532d',
-  hedgeLight: '#34b06a',
-  hedgeDark: '#0b3520',
+  floorA: '#31536f',
+  floorB: '#2a4763',
+  floorEdge: '#122636',
+  hedge: '#1c7040',
+  hedgeLight: '#57d68a',
+  hedgeDark: '#0f4426',
   lantern: '#ffd97a',
   lanternWarm: '#ffb347',
   gate: '#7df9ff',
@@ -59,7 +59,16 @@ export const THREAD_REFILL = 40; // extra capacity granted per flask touched
 
 export function lanternRadius(oil) {
   const t = Math.max(0, Math.min(1, oil / OIL_MAX));
-  return 2.4 + t * 3.4; // 2.4 cells at empty, 5.8 at full
+  return 2.6 + t * 3.6; // 2.6 cells at empty, 6.2 at full: oil still shrinks the light
+}
+
+// Deeper depths shift hue so escalation reads in a still frame: early
+// depths stay teal-green, the deep garden turns violet and cold.
+export function depthTint(depth) {
+  if (depth >= 7) return 'rgba(124,93,250,0.16)';
+  if (depth >= 5) return 'rgba(96,110,240,0.10)';
+  if (depth >= 3) return 'rgba(45,160,170,0.05)';
+  return null;
 }
 
 export function formatTime(seconds) {
