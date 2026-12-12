@@ -2,7 +2,7 @@
 // lighting, gate/key/flask art, wisps with trails, thread and chalk, plus
 // the edge beacon that keeps the way out findable through fog.
 
-import { CELL, PALETTE, VIEW_W, VIEW_H } from './config.js';
+import { CELL, PALETTE, VIEW_W, VIEW_H, depthTint } from './config.js';
 import { keyOf } from './pathfinding.js';
 import { cellHash } from './random.js';
 
@@ -34,7 +34,8 @@ function drawFloorTile(ctx, sx, sy, cx, cy, dim) {
     ctx.fillRect(rx, ry, 3, 2);
   }
   if (dim) {
-    ctx.fillStyle = 'rgba(4,10,18,0.44)';
+    // Remembered corridors stay clearly readable: dim, never murky.
+    ctx.fillStyle = 'rgba(4,10,18,0.27)';
     ctx.fillRect(sx, sy, CELL, CELL);
   }
 }
@@ -81,17 +82,23 @@ function drawGate(ctx, sx, sy, time, locked, hasKey) {
   ctx.beginPath();
   ctx.arc(cx, cy, 46 * pulse, 0, Math.PI * 2);
   ctx.fill();
+  // Pulsing halo ring: the way out announces itself across the frame.
+  ctx.strokeStyle = 'rgba(125,249,255,0.75)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 4, 22 + Math.sin(time * 3.2) * 2.5, 0, Math.PI * 2);
+  ctx.stroke();
   // Arch.
   ctx.strokeStyle = PALETTE.gate;
-  ctx.lineWidth = 5;
+  ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.arc(cx, cy + 8, 15, Math.PI, 0);
+  ctx.arc(cx, cy + 8, 17, Math.PI, 0);
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(cx - 15, cy + 8);
-  ctx.lineTo(cx - 15, cy + 20);
-  ctx.moveTo(cx + 15, cy + 8);
-  ctx.lineTo(cx + 15, cy + 20);
+  ctx.moveTo(cx - 17, cy + 8);
+  ctx.lineTo(cx - 17, cy + 21);
+  ctx.moveTo(cx + 17, cy + 8);
+  ctx.lineTo(cx + 17, cy + 21);
   ctx.stroke();
   ctx.fillStyle = PALETTE.gateCore;
   ctx.beginPath();
@@ -112,10 +119,18 @@ function drawGate(ctx, sx, sy, time, locked, hasKey) {
     ctx.roundRect(cx - 6, cy + 8, 12, 10, 2);
     ctx.fill();
   }
+  // EXIT label on a dark pill so it survives any background at a glance.
+  ctx.fillStyle = 'rgba(4,20,28,0.88)';
+  ctx.beginPath();
+  ctx.roundRect(cx - 24, sy + 1, 48, 18, 6);
+  ctx.fill();
+  ctx.strokeStyle = PALETTE.gate;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
   ctx.fillStyle = '#e0fbff';
-  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.font = 'bold 14px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('EXIT', cx, sy + 12);
+  ctx.fillText(locked && hasKey ? 'EXIT ✓' : 'EXIT', cx, sy + 15);
 }
 
 function drawKey(ctx, sx, sy, time) {
@@ -175,6 +190,12 @@ function drawPlayer(ctx, sx, sy, state) {
   const cy = sy + CELL / 2;
   const blink = p.invuln > 0 && Math.floor(state.time * 10) % 2 === 0;
   if (blink) ctx.globalAlpha = 0.45;
+  // Bright keeper ring: the player pops out of any corridor at a glance.
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 2, 16, 0, Math.PI * 2);
+  ctx.stroke();
   // Cloak body.
   ctx.fillStyle = '#7c3aed';
   ctx.beginPath();
@@ -196,9 +217,12 @@ function drawPlayer(ctx, sx, sy, state) {
   ctx.arc(lx, ly, 2.6, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 1;
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 11px system-ui, sans-serif';
+  ctx.font = 'bold 13px system-ui, sans-serif';
   ctx.textAlign = 'center';
+  ctx.strokeStyle = 'rgba(3,8,15,0.92)';
+  ctx.lineWidth = 4;
+  ctx.strokeText('YOU', cx, sy + 10);
+  ctx.fillStyle = '#ffffff';
   ctx.fillText('YOU', cx, sy + 10);
 }
 
@@ -230,14 +254,24 @@ function drawWisp(ctx, sx, sy, wisp, time) {
   ctx.arc(cx + 3, cy - 1, 1.8, 0, Math.PI * 2);
   ctx.fill();
   if (wisp.mode === 'chase') {
-    ctx.font = 'bold 24px system-ui, sans-serif';
+    // Alarm ring + oversized alert: a chasing wisp reads as danger instantly.
+    ctx.strokeStyle = 'rgba(248,113,113,0.85)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 15 + Math.sin(time * 7) * 1.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = 'bold 30px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.strokeStyle = '#450a0a';
-    ctx.lineWidth = 4;
-    ctx.strokeText('!', cx + 14, cy - 8);
+    ctx.lineWidth = 5;
+    ctx.strokeText('!', cx + 16, cy - 9);
     ctx.fillStyle = PALETTE.danger;
-    ctx.fillText('!', cx + 14, cy - 8);
-    ctx.font = 'bold 10px system-ui, sans-serif';
+    ctx.fillText('!', cx + 16, cy - 9);
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.strokeStyle = 'rgba(3,8,15,0.92)';
+    ctx.lineWidth = 4;
+    ctx.strokeText('WISP', cx, sy + CELL - 2);
+    ctx.fillStyle = '#fda4af';
     ctx.fillText('WISP', cx, sy + CELL - 2);
   }
 }
@@ -246,16 +280,25 @@ function drawThread(ctx, state) {
   const trail = state.player.trail;
   if (!state.player.threadOn || trail.length < 2) return;
   ctx.save();
-  ctx.strokeStyle = PALETTE.thread;
-  ctx.lineWidth = 3.5;
   ctx.lineCap = 'round';
-  ctx.setLineDash([8, 5]);
-  ctx.beginPath();
-  trail.forEach((c, i) => {
-    const s = cellToScreen(state, c.x + 0.5, c.y + 0.5);
-    if (i === 0) ctx.moveTo(s.x, s.y);
-    else ctx.lineTo(s.x, s.y);
-  });
+  ctx.lineJoin = 'round';
+  const traceRoute = () => {
+    ctx.beginPath();
+    trail.forEach((c, i) => {
+      const s = cellToScreen(state, c.x + 0.5, c.y + 0.5);
+      if (i === 0) ctx.moveTo(s.x, s.y);
+      else ctx.lineTo(s.x, s.y);
+    });
+  };
+  // Soft glow under a bright core: the route home reads over any floor.
+  ctx.strokeStyle = 'rgba(255,107,157,0.28)';
+  ctx.lineWidth = 9;
+  traceRoute();
+  ctx.stroke();
+  ctx.strokeStyle = PALETTE.thread;
+  ctx.lineWidth = 4.5;
+  ctx.setLineDash([9, 5]);
+  traceRoute();
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
@@ -396,6 +439,13 @@ export function drawWorld(ctx, state) {
     }
   }
 
+  // Depth tint wash: the garden's colour deepens as the run descends.
+  const tint = depthTint(state.depth);
+  if (tint) {
+    ctx.fillStyle = tint;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+
   drawThread(ctx, state);
 
   // Walls for lit + explored cells.
@@ -404,7 +454,7 @@ export function drawWorld(ctx, state) {
       const k = keyOf(cx, cy);
       if (!state.explored.has(k)) continue;
       const s = cellToScreen(state, cx, cy);
-      ctx.globalAlpha = state.lit.has(k) ? 1 : 0.74;
+      ctx.globalAlpha = state.lit.has(k) ? 1 : 0.88;
       drawWallsForCell(ctx, maze, cx, cy, s.x, s.y);
       ctx.globalAlpha = 1;
     }
@@ -470,17 +520,17 @@ export function drawWorld(ctx, state) {
     const s = cellToScreen(state, state.player.fx + 0.5, state.player.fy + 0.5);
     const radiusPx = state.lanternRadius * CELL;
     const grad = ctx.createRadialGradient(s.x, s.y, 10, s.x, s.y, radiusPx);
-    grad.addColorStop(0, 'rgba(255,217,122,0.30)');
-    grad.addColorStop(0.55, 'rgba(255,179,71,0.14)');
+    grad.addColorStop(0, 'rgba(255,217,122,0.34)');
+    grad.addColorStop(0.55, 'rgba(255,179,71,0.16)');
     grad.addColorStop(1, 'rgba(255,179,71,0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(s.x, s.y, radiusPx, 0, Math.PI * 2);
     ctx.fill();
-    // Darkness vignette beyond the lantern.
+    // Darkness vignette beyond the lantern: mood at the edges, maze intact.
     const dark = ctx.createRadialGradient(s.x, s.y, radiusPx * 0.7, s.x, s.y, radiusPx * 2.1);
     dark.addColorStop(0, 'rgba(3,8,15,0)');
-    dark.addColorStop(1, 'rgba(3,8,15,0.55)');
+    dark.addColorStop(1, 'rgba(3,8,15,0.40)');
     ctx.fillStyle = dark;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   }
