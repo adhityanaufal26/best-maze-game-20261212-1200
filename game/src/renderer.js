@@ -34,7 +34,7 @@ function drawFloorTile(ctx, sx, sy, cx, cy, dim) {
     ctx.fillRect(rx, ry, 3, 2);
   }
   if (dim) {
-    ctx.fillStyle = 'rgba(4,10,18,0.62)';
+    ctx.fillStyle = 'rgba(4,10,18,0.44)';
     ctx.fillRect(sx, sy, CELL, CELL);
   }
 }
@@ -315,6 +315,58 @@ function drawGateBeacon(ctx, state) {
   ctx.fillText('EXIT →', bx, by < 150 ? by + 42 : by - 30);
 }
 
+// Floating pickup text ("+35 OIL", "BRASS KEY!") that rises and fades.
+function drawFloaters(ctx, state) {
+  if (!state.floaters) return;
+  for (const f of state.floaters) {
+    const s = cellToScreen(state, f.x + 0.5, f.y + 0.5);
+    const rise = (f.age || 0) * 30;
+    const alpha = Math.max(0, 1 - (f.age || 0) / 1.6);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = 'bold 21px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = 'rgba(3,8,15,0.9)';
+    ctx.lineWidth = 5;
+    ctx.strokeText(f.text, s.x, s.y - 26 - rise);
+    ctx.fillStyle = f.color || '#ffb347';
+    ctx.fillText(f.text, s.x, s.y - 26 - rise);
+    ctx.restore();
+  }
+}
+
+// Expanding gold ring the moment the brass key is picked up.
+function drawKeyFlash(ctx, state) {
+  const kf = state.keyFlash;
+  if (!kf) return;
+  const s = cellToScreen(state, kf.x + 0.5, kf.y + 0.5);
+  const t = Math.min(1, (kf.age || 0) / 0.9);
+  ctx.save();
+  ctx.globalAlpha = (1 - t) * 0.9;
+  ctx.strokeStyle = PALETTE.key;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(s.x, s.y, 10 + t * 34, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Pulsing red edge vignette while a wisp is actively chasing: danger you
+// can feel at the edge of vision without covering the maze.
+function drawChaseVignette(ctx, state) {
+  const chasing = state.wisps.some(
+    (w) => w.mode === 'chase' && (state.lit.has(keyOf(w.gx, w.gy)) || state.lit.has(keyOf(w.tx, w.ty)))
+  );
+  if (!chasing) return;
+  const pulse = 0.2 + Math.sin(state.time * 6) * 0.07;
+  const grad = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2 + 24, 300, VIEW_W / 2, VIEW_H / 2 + 24, 780);
+  grad.addColorStop(0, 'rgba(220,38,38,0)');
+  grad.addColorStop(0.72, 'rgba(220,38,38,' + (pulse * 0.35).toFixed(3) + ')');
+  grad.addColorStop(1, 'rgba(220,38,38,' + pulse.toFixed(3) + ')');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+}
+
 export function drawWorld(ctx, state) {
   ctx.fillStyle = PALETTE.bgDeep;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -352,7 +404,7 @@ export function drawWorld(ctx, state) {
       const k = keyOf(cx, cy);
       if (!state.explored.has(k)) continue;
       const s = cellToScreen(state, cx, cy);
-      ctx.globalAlpha = state.lit.has(k) ? 1 : 0.55;
+      ctx.globalAlpha = state.lit.has(k) ? 1 : 0.74;
       drawWallsForCell(ctx, maze, cx, cy, s.x, s.y);
       ctx.globalAlpha = 1;
     }
@@ -432,6 +484,10 @@ export function drawWorld(ctx, state) {
     ctx.fillStyle = dark;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   }
+
+  drawKeyFlash(ctx, state);
+  drawFloaters(ctx, state);
+  drawChaseVignette(ctx, state);
 
   ctx.restore();
 
