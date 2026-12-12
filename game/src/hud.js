@@ -46,32 +46,42 @@ export function drawHUD(ctx, state) {
   ctx.fillStyle = PALETTE.lantern;
   ctx.font = 'bold 24px system-ui, sans-serif';
   ctx.fillText('Depth ' + state.depth + ' / 8', 16, 32);
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = '14px system-ui, sans-serif';
-  ctx.fillText(cfg.locked ? 'Locked gate — brass key needed' : 'Open gate', 16, 56);
+  ctx.fillStyle = state.screen === 'win' ? PALETTE.good : PALETTE.muted;
+  ctx.font = 'bold 15.5px system-ui, sans-serif';
+  ctx.fillText(
+    state.screen === 'win' ? 'Run complete ✓' : cfg.locked ? 'Locked gate · key needed' : 'Open gate',
+    16,
+    57
+  );
 
   ctx.fillStyle = PALETTE.text;
   ctx.font = 'bold 24px system-ui, sans-serif';
   ctx.fillText('⏱ ' + formatTime(state.runTime), 250, 32);
   ctx.fillStyle = state.depthTime <= cfg.par ? PALETTE.good : PALETTE.danger;
-  ctx.font = '14px system-ui, sans-serif';
-  ctx.fillText('Depth ' + formatTime(state.depthTime) + '  ·  Par ' + formatTime(cfg.par), 250, 56);
+  ctx.font = 'bold 15.5px system-ui, sans-serif';
+  ctx.fillText('Depth ' + formatTime(state.depthTime) + '  ·  Par ' + formatTime(cfg.par), 250, 57);
 
   ctx.fillStyle = PALETTE.text;
   ctx.font = 'bold 24px system-ui, sans-serif';
   ctx.fillText('Steps ' + state.totalSteps, 480, 32);
   ctx.fillStyle = PALETTE.muted;
-  ctx.font = '14px system-ui, sans-serif';
-  ctx.fillText('Explored ' + exploredPercent(state) + '%', 480, 56);
+  ctx.font = 'bold 15.5px system-ui, sans-serif';
+  ctx.fillText('Explored ' + exploredPercent(state) + '%', 480, 57);
 
   ctx.fillStyle = PALETTE.text;
   ctx.font = 'bold 24px system-ui, sans-serif';
   ctx.fillText('Score ' + state.score, 640, 32);
-  ctx.fillStyle = PALETTE.muted;
-  ctx.font = '14px system-ui, sans-serif';
-  const keyText = !cfg.locked ? 'No key needed' : state.player.hasKey ? 'KEY held ✓' : 'KEY: find it';
-  ctx.fillStyle = cfg.locked && state.player.hasKey ? PALETTE.good : PALETTE.muted;
-  ctx.fillText(keyText, 640, 56);
+  ctx.font = 'bold 15.5px system-ui, sans-serif';
+  const keyText =
+    state.screen === 'win'
+      ? 'KEY: used ✓'
+      : !cfg.locked
+        ? 'No key needed'
+        : state.player.hasKey
+          ? 'KEY held ✓'
+          : 'KEY: find it';
+  ctx.fillStyle = state.screen === 'win' || (cfg.locked && state.player.hasKey) ? PALETTE.good : PALETTE.muted;
+  ctx.fillText(keyText, 640, 57);
 
   // Oil bar.
   const oil = Math.max(0, Math.min(100, state.player.oil));
@@ -89,8 +99,8 @@ export function drawHUD(ctx, state) {
     ctx.fill();
   }
   ctx.fillStyle = PALETTE.muted;
-  ctx.font = '13px system-ui, sans-serif';
-  ctx.fillText(Math.round(oil) + '%  ·  light shrinks as oil falls', 820, 62);
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.fillText(Math.round(oil) + '%  ·  light shrinks as oil falls', 820, 63);
 
   // Tools line, bottom-left.
   ctx.fillStyle = 'rgba(7,16,24,0.88)';
@@ -98,7 +108,7 @@ export function drawHUD(ctx, state) {
   ctx.roundRect(12, VIEW_H - 58, 560, 46, 10);
   ctx.fill();
   ctx.fillStyle = PALETTE.text;
-  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.font = 'bold 16px system-ui, sans-serif';
   ctx.fillText(
     'Thread [T] ' + (state.player.threadOn ? 'ON' : 'OFF') + ' (' + state.player.trail.length + '/' + state.player.threadCapacity + ')' +
       '   Chalk [C] ' + state.player.chalk.length + '/' + MAX_CHALK +
@@ -113,14 +123,17 @@ export function drawHUD(ctx, state) {
   ctx.beginPath();
   ctx.roundRect(VIEW_W - 470, VIEW_H - 58, 458, 46, 10);
   ctx.fill();
-  ctx.fillStyle = '#a5f3fc';
-  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillStyle = state.screen === 'win' ? PALETTE.good : '#a5f3fc';
+  ctx.font = 'bold 16px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  const objective = !cfg.locked
-    ? 'Objective: reach the cyan EXIT gate'
-    : state.player.hasKey
-      ? 'Objective: unlock the EXIT gate with your key'
-      : 'Objective: find the brass KEY, then the EXIT gate';
+  const objective =
+    state.screen === 'win'
+      ? 'Run complete — all 8 depths cleared ✓'
+      : !cfg.locked
+        ? 'Objective: reach the cyan EXIT gate'
+        : state.player.hasKey
+          ? 'Objective: unlock the EXIT gate with your key'
+          : 'Objective: find the brass KEY, then the EXIT gate';
   ctx.fillText(objective, VIEW_W - 241, VIEW_H - 29);
   ctx.textAlign = 'left';
 
