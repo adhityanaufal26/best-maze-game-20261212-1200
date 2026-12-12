@@ -50,6 +50,8 @@ const state = {
   callout: '',
   calloutTimer: 0,
   hurtFlash: 0,
+  floaters: [],
+  keyFlash: null,
   buttons: [],
   lastDepthStats: null,
   audio: createAudio(),
@@ -78,6 +80,8 @@ function startDepth(depth) {
   state.depthHits = 0;
   state.callout = '';
   state.calloutTimer = 0;
+  state.floaters = [];
+  state.keyFlash = null;
   state.lanternRadius = lanternRadius(state.player.oil);
   computeVisibility(state);
   state.camera.x = state.player.fx + 0.5;
@@ -133,6 +137,7 @@ state.onPlayerEnterCell = (x, y) => {
     if (!flask.taken && flask.x === x && flask.y === y) {
       flask.taken = true;
       p.oil = Math.min(OIL_MAX, p.oil + FLASK_OIL);
+      state.floaters.push({ x, y, text: '+' + FLASK_OIL + ' OIL', color: '#ffb347', age: 0 });
       refillFromFlask(state);
       state.audio.playPickup();
       state.showCallout('Oil flask! Lantern refilled — checkpoint set');
@@ -141,6 +146,8 @@ state.onPlayerEnterCell = (x, y) => {
   // Brass key pickup.
   if (maze.key && !p.hasKey && maze.key.x === x && maze.key.y === y) {
     p.hasKey = true;
+    state.keyFlash = { x, y, age: 0 };
+    state.floaters.push({ x, y, text: 'BRASS KEY!', color: '#ffc53d', age: 0 });
     state.audio.playKey();
     state.showCallout('Brass key found! Now reach the EXIT gate');
   }
@@ -296,6 +303,12 @@ function update(dt) {
   state.time += dt;
   if (state.calloutTimer > 0) state.calloutTimer -= dt;
   if (state.hurtFlash > 0) state.hurtFlash = Math.max(0, state.hurtFlash - dt * 1.4);
+  for (const f of state.floaters) f.age += dt;
+  state.floaters = state.floaters.filter((f) => f.age < 1.6);
+  if (state.keyFlash) {
+    state.keyFlash.age += dt;
+    if (state.keyFlash.age >= 0.9) state.keyFlash = null;
+  }
   if (state.screen !== 'playing' || state.paused) return;
 
   state.runTime += dt;
