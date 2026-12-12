@@ -7,11 +7,11 @@ export const CELL = 52;
 export const PALETTE = {
   bgDeep: '#071018',
   bgPanel: '#0d1d2e',
-  floorA: '#1b2f42',
-  floorB: '#16283a',
+  floorA: '#243c56',
+  floorB: '#1e3249',
   floorEdge: '#0c1a28',
   hedge: '#14532d',
-  hedgeLight: '#1e7a45',
+  hedgeLight: '#34b06a',
   hedgeDark: '#0b3520',
   lantern: '#ffd97a',
   lanternWarm: '#ffb347',
@@ -24,7 +24,7 @@ export const PALETTE = {
   thread: '#ff6b9d',
   chalk: '#f8fafc',
   text: '#f1f5f9',
-  muted: '#94a3b8',
+  muted: '#b3c4da',
   danger: '#f87171',
   good: '#4ade80',
 };
