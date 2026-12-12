@@ -25,20 +25,29 @@ export function drawMinimap(ctx, state, x, y, size) {
   const maze = state.maze;
   const cell = size / Math.max(maze.w, maze.h);
   const ox = x + (size - cell * maze.w) / 2;
-  const oy = y + (size - cell * maze.h) / 2;
+  const oy = y + 12 + (size - cell * maze.h) / 2;
 
   ctx.save();
   ctx.fillStyle = 'rgba(7,16,24,0.92)';
   ctx.strokeStyle = '#2dd4bf';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(x - 6, y - 26, size + 12, size + 84, 10);
+  ctx.roundRect(x - 6, y - 26, size + 12, size + 96, 10);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = PALETTE.text;
   ctx.font = 'bold 15px system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText('MAP  ' + exploredPercent(state) + '% explored', x, y - 8);
+  // Fill bar: the map visibly fills as the run explores.
+  ctx.fillStyle = '#16324a';
+  ctx.beginPath();
+  ctx.roundRect(x, y - 2, size, 6, 3);
+  ctx.fill();
+  ctx.fillStyle = '#2dd4bf';
+  ctx.beginPath();
+  ctx.roundRect(x, y - 2, Math.max(6, (size * exploredPercent(state)) / 100), 6, 3);
+  ctx.fill();
 
   for (let cy = 0; cy < maze.h; cy++) {
     for (let cx = 0; cx < maze.w; cx++) {
@@ -50,7 +59,7 @@ export function drawMinimap(ctx, state, x, y, size) {
         ctx.fillRect(px, py, cell, cell);
         continue;
       }
-      ctx.fillStyle = state.lit.has(k) ? '#4d84ad' : '#2f5276';
+      ctx.fillStyle = state.lit.has(k) ? '#63a8dc' : '#3d74ad';
       ctx.fillRect(px, py, cell, cell);
       // Mini walls so the map reads as a maze, not a blob.
       ctx.strokeStyle = '#0b3520';
@@ -134,6 +143,15 @@ export function drawMinimap(ctx, state, x, y, size) {
     ctx.fill();
   }
 
+  // Start cell: green ring so the thread's home end reads on the map too.
+  if (state.explored.has(keyOf(maze.start.x, maze.start.y))) {
+    ctx.strokeStyle = PALETTE.good;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ox + (maze.start.x + 0.5) * cell, oy + (maze.start.y + 0.5) * cell, Math.max(3, cell * 0.42), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   // Player dot with white ring.
   const ppx = ox + (state.player.fx + 0.5) * cell;
   const ppy = oy + (state.player.fy + 0.5) * cell;
@@ -146,7 +164,7 @@ export function drawMinimap(ctx, state, x, y, size) {
   ctx.stroke();
 
   // Legend strip under the map so every marker reads without the manual.
-  const ly = y + size + 16;
+  const ly = y + size + 28;
   ctx.strokeStyle = 'rgba(45,212,191,0.35)';
   ctx.lineWidth = 1;
   ctx.beginPath();
