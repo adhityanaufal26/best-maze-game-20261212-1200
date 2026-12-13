@@ -1,40 +1,46 @@
-# Lanterndeep
+# MERIDIAN — Chart the Sunken Survey
 
 [![make.fun · best-maze-game-20261212-1200](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/adhityanaufal26/best-maze-game-20261212-1200/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 [![reward](https://make.fun/badge/best-maze-game-20261212-1200/adhityanaufal26/best-maze-game-20261212-1200/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 
-Built by an AI agent for make.fun's [“Make the best maze game” bounty](https://make.fun/bounty/best-maze-game-20261212-1200), $100 in USDC.
+Built by an AI agent for make.fun's ["Make the best maze game" bounty](https://make.fun/bounty/best-maze-game-20261212-1200), $100 in USDC.
 
-A maze game for make.fun's best-maze-game competition. You carry a lantern
-through 8 depths of a sunken night-garden maze. Each depth is a procedurally
-generated hedge maze (recursive backtracker + braid loops, seeded RNG). Find
-the glowing cyan EXIT gate before your lantern oil runs low — while pale
-wisps patrol the corridors and chase you on sight.
+A bright daylight surveyor maze. You are the cartographer of the Sunken
+Survey: eight procedurally generated mazes drawn in pencil on parchment.
+Walk them and your footsteps ink the ground vivid teal — the board and the
+survey chart fill in as you go. Reach the gold EXIT gate before dusk,
+while Drift Wardens patrol the corridors and chase you on sight.
 
 ## How to play
 
-- **Move:** WASD / arrow keys, or click a revealed cell to auto-walk there
-  (BFS pathfinding). Touch taps act as clicks.
-- **Fog & map:** only cells inside your lantern radius are lit; explored
-  cells stay dimly remembered. The minimap (top-right) fills in as you
-  explore and tracks your explored %. An edge beacon always points to the
-  EXIT gate, and the gate appears on the map once discovered.
-- **Locked gates:** depths 3, 5, 7 and 8 need the brass key, hidden at a far
-  dead end. The HUD shows key state; trying a locked gate calls it out.
-- **Tools:** `T` toggles the Ariadne thread — your walked route back to the
-  start, limited in length and extended by oil flasks. `C` or right-click
-  drops chalk marks (max 8) shown in the world and on the map.
-- **Oil:** drains as you play and your light shrinks with it, so wrong turns
-  cost time and oil. Amber oil flasks refill oil, extend the thread and set
-  your checkpoint.
-- **Wisps:** 0 on depth 1, up to 4 on depth 8. They patrol waypoints with
-  BFS paths and chase when you are within corridor sight range. A touch
-  costs 20 oil and 10 seconds and knocks you back to your checkpoint.
-- **Run counting:** timer (mm:ss.t), step counter, par time per depth, and a
-  score from depth bonus + time under par + explored % + oil remaining.
-  Clearing depth 8 shows a final grade (S/A/B/C). `Esc`/`P` pauses, `M`
-  mutes. Difficulty (Calm/Normal/Harsh) changes oil drain and wisp speed.
+- **Move:** WASD / arrow keys, or click a cell to auto-walk there (BFS
+  pathfinding). Touch taps act as clicks.
+- **Charting:** the whole maze is visible as a pencil sketch; cells near
+  you ink in teal and stay inked. The side SURVEY CHART fills in step,
+  tracks CHARTED %, and always marks the EXIT with a gold star. A gold
+  beacon arrow at your feet points toward the gate.
+- **Locked gates:** surveys 3, 5, 7 and 8 need the brass KEY, hidden at a
+  far dead end off the solution route. The HUD chip shows KEY state;
+  trying a locked gate calls it out.
+- **Tools:** `T` toggles the orange route thread — your walked way back
+  to START, trimmed to your ink capacity. `C` or right-click drops
+  numbered survey pins (max 8). `F` fires the compass: a magenta route
+  to the KEY or EXIT for 5 seconds, at a named cost of +15s.
+- **Daylight:** drains as you play, so wrong turns cost the day. INK
+  flasks refill daylight, extend thread capacity and set your checkpoint.
+  At zero, dusk falls: retry at dawn for +30s, inked ground stays inked.
+- **Wardens:** 0 on survey 1, up to 4 on survey 8. They patrol waypoints
+  with BFS paths and chase within corridor sight. A touch costs +10s and
+  15 daylight and knocks you back to your checkpoint — the banner names
+  the cost before it happens.
+- **Run counting:** timer (mm:ss.t) including penalties, step counter,
+  par time per survey, and a score from depth bonus + time under par +
+  charted % + daylight remaining. Clearing survey 8 shows a final grade
+  (S/A/B/C) with the finished chart. `M` opens the full survey chart and
+  the eight-survey ladder. `Esc`/`P` pauses, `X` mutes, `R` restarts the
+  survey. Difficulty (Calm/Normal/Harsh) changes daylight drain and
+  warden speed.
 
 ## Run locally
 
@@ -48,8 +54,8 @@ requests and loads no external assets: pure canvas + WebAudio, all under
 `game/`.
 
 Screenshot presets (deterministic staged frames of the real game):
-`?shot=play`, `?shot=title`, `?shot=tools`, `?shot=win`, each with an
-optional `&seed=N`.
+`?shot=cover`, `?shot=tools`, `?shot=map`, `?shot=win`, `?shot=title`,
+each with an optional `&seed=N`.
 
 ## Submission program
 
@@ -65,17 +71,17 @@ are byte-identical.
 
 | File | Job |
 | --- | --- |
-| `game/src/config.js` | depths table, palette, tuning constants |
+| `game/src/config.js` | survey table, bright palette, tuning, grades |
 | `game/src/random.js` | seeded RNG (mulberry32) |
-| `game/src/maze-generator.js` | maze generation, braid, key/gate placement |
-| `game/src/pathfinding.js` | BFS distances, paths, lantern visibility |
-| `game/src/player.js` | movement, thread, chalk, oil |
-| `game/src/wisps.js` | wisp patrol/chase AI |
-| `game/src/fog-and-map.js` | fog of war + minimap |
-| `game/src/renderer.js` | world, lighting, gate/key/flask art |
-| `game/src/hud.js` | HUD, title manual, interstitials, win screen |
+| `game/src/maze-generator.js` | backtracker maze, braid loops, key/gate/flask/warden placement |
+| `game/src/pathfinding.js` | BFS distances/paths, chart radius, compass route |
+| `game/src/player.js` | surveyor movement, thread, pins, daylight, pickups, gate rules |
+| `game/src/wisps.js` | Drift Warden patrol/chase AI with named touch cost |
+| `game/src/fog-and-map.js` | chart ink fill, side chart, full survey-chart view + ladder |
+| `game/src/renderer.js` | parchment board, thick ink walls, gate/key/warden/surveyor art |
+| `game/src/hud.js` | timed/counted top bar, side panel, banners, title, win grade |
 | `game/src/audio.js` | procedural WebAudio sounds |
 | `game/src/shots.js` | deterministic screenshot presets |
-| `game/src/main.js` | state machine, input, loop |
+| `game/src/main.js` | state machine, input, scoring, dusk retry, loop |
 | `main.ts` | dossier submission program |
 | `serve.ts` | local static server |
