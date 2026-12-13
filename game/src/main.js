@@ -1,372 +1,298 @@
-// Lanterndeep main: game state machine, input (keyboard + mouse), scoring
-// and the render loop. Screenshot presets freeze the frame deterministically.
+// main.js: game state machine, keyboard + mouse input, the frame loop,
+// survey scoring, dusk retries and the win grade.
 
-import { VIEW_W, VIEW_H, DEPTHS, DIFFICULTIES, lanternRadius, FLASK_OIL, OIL_MAX, WISP_OIL_PENALTY, WISP_TIME_PENALTY } from './config.js';
-import { createRng, hashSeed } from './random.js';
-import { generateMaze } from './maze-generator.js';
-import { createPlayer, queueStep, queuePathTo, updatePlayer, dropChalk, refillFromFlask, knockBackToCheckpoint } from './player.js';
-import { createWisps, updateWisps } from './wisps.js';
-import { computeVisibility, exploredPercent, drawMinimap } from './fog-and-map.js';
-import { drawWorld, screenToCell } from './renderer.js';
-import { drawHUD, drawTitleScreen, drawDepthComplete, drawWinScreen, drawPause } from './hud.js';
-import { createAudio } from './audio.js';
-import { applyShotPreset } from './shots.js';
-import { keyOf } from './pathfinding.js';
+'use strict';
 
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
-
-const params = new URLSearchParams(window.location.search);
-const shotParam = params.get('shot');
-const seedParam = params.get('seed');
-const baseSeed = seedParam !== null ? hashSeed(seedParam) : (Date.now() % 1000000000);
-
-const state = {
-  screen: 'title',
-  paused: false,
-  frozen: false,
-  difficulty: 'normal',
-  difficultyCfg: DIFFICULTIES.normal,
-  runSeed: baseSeed,
-  depth: 1,
-  maze: null,
-  player: null,
-  wisps: [],
-  explored: new Set(),
-  lit: new Set(),
-  gateSeen: false,
-  keySeen: false,
-  lanternRadius: 5,
-  camera: { x: 0, y: 0 },
-  time: 0,
-  runTime: 0,
-  depthTime: 0,
-  score: 0,
-  totalSteps: 0,
-  totalHits: 0,
-  depthHits: 0,
-  exploredSum: 0,
-  avgExplored: 0,
-  callout: '',
-  calloutTimer: 0,
-  hurtFlash: 0,
-  floaters: [],
-  keyFlash: null,
-  buttons: [],
-  lastDepthStats: null,
-  audio: createAudio(),
-  onPlayerEnterCell: null,
-  showCallout: null,
-};
-
-state.showCallout = (msg) => {
-  state.callout = msg;
-  state.calloutTimer = 3.2;
-};
-
-function startDepth(depth) {
-  const cfg = DEPTHS[depth - 1];
-  const rng = createRng(state.runSeed + depth * 7919);
-  state.depth = depth;
-  state.maze = generateMaze(cfg, rng);
-  state.player = createPlayer(state.maze.start);
-  state.player.oil = state.difficultyCfg.oilStart;
-  state.wisps = createWisps(state.maze, cfg, rng);
-  state.explored = new Set();
-  state.lit = new Set();
-  state.gateSeen = false;
-  state.keySeen = false;
-  state.depthTime = 0;
-  state.depthHits = 0;
-  state.callout = '';
-  state.calloutTimer = 0;
-  state.floaters = [];
-  state.keyFlash = null;
-  state.lanternRadius = lanternRadius(state.player.oil);
-  computeVisibility(state);
-  state.camera.x = state.player.fx + 0.5;
-  state.camera.y = state.player.fy + 0.5;
-  state.screen = 'playing';
-  state.paused = false;
-}
-
-function startRun() {
-  state.runSeed = shotParam ? baseSeed : (Date.now() % 1000000000);
-  state.score = 0;
-  state.runTime = 0;
-  state.totalSteps = 0;
-  state.totalHits = 0;
-  state.exploredSum = 0;
-  state.avgExplored = 0;
-  startDepth(1);
-}
-
-function completeDepth() {
-  const cfg = DEPTHS[state.depth - 1];
-  const explored = exploredPercent(state);
-  const timeBonus = Math.max(0, Math.round((cfg.par - state.depthTime) * 10));
-  const bonus = 1000 + timeBonus + explored * 5 + Math.round(state.player.oil) * 5;
-  state.score += bonus;
-  state.exploredSum += explored;
-  state.lastDepthStats = {
-    depth: state.depth,
-    time: state.depthTime,
-    par: cfg.par,
-    steps: state.player.steps,
-    explored,
-    oil: state.player.oil,
-    hits: state.depthHits,
-    bonus,
-  };
-  state.audio.playGate();
-  if (state.depth >= 8) {
-    state.avgExplored = Math.round(state.exploredSum / 8);
-    state.screen = 'win';
-    state.audio.playWin();
-  } else {
-    state.screen = 'depthComplete';
-  }
-}
-
-state.onPlayerEnterCell = (x, y) => {
-  state.totalSteps += 1;
-  const maze = state.maze;
-  const p = state.player;
-  // Oil flask pickup: refill, extend thread, set checkpoint.
-  for (const flask of maze.flasks) {
-    if (!flask.taken && flask.x === x && flask.y === y) {
-      flask.taken = true;
-      p.oil = Math.min(OIL_MAX, p.oil + FLASK_OIL);
-      state.floaters.push({ x, y, text: '+' + FLASK_OIL + ' OIL', color: '#ffb347', age: 0 });
-      refillFromFlask(state);
-      state.audio.playPickup();
-      state.showCallout('Oil flask! Lantern refilled — checkpoint set');
-    }
-  }
-  // Brass key pickup.
-  if (maze.key && !p.hasKey && maze.key.x === x && maze.key.y === y) {
-    p.hasKey = true;
-    state.keyFlash = { x, y, age: 0 };
-    state.floaters.push({ x, y, text: 'BRASS KEY!', color: '#ffc53d', age: 0 });
-    state.audio.playKey();
-    state.showCallout('Brass key found! Now reach the EXIT gate');
-  }
-  // Exit gate.
-  if (maze.gate.x === x && maze.gate.y === y) {
-    if (maze.locked && !p.hasKey) {
-      state.audio.playLocked();
-      state.showCallout('Gate locked — find the brass key');
-    } else {
-      completeDepth();
-    }
-  }
-  computeVisibility(state);
-};
-
-function wispCaught() {
-  const p = state.player;
-  p.oil = Math.max(0, p.oil - WISP_OIL_PENALTY);
-  state.runTime += WISP_TIME_PENALTY;
-  state.depthTime += WISP_TIME_PENALTY;
-  state.totalHits += 1;
-  state.depthHits += 1;
-  state.hurtFlash = 0.5;
-  state.audio.playHurt();
-  knockBackToCheckpoint(state);
-  state.showCallout('A wisp caught you! −20 oil, +10s — back to checkpoint');
-  computeVisibility(state);
-}
-
-const heldKeys = new Set();
-const DIR_KEYS = {
-  ArrowUp: [0, -1],
-  KeyW: [0, -1],
-  ArrowDown: [0, 1],
-  KeyS: [0, 1],
-  ArrowLeft: [-1, 0],
-  KeyA: [-1, 0],
-  ArrowRight: [1, 0],
-  KeyD: [1, 0],
-};
-
-function handleButton(id) {
-  state.audio.unlock();
-  state.audio.playClick();
-  if (id.startsWith('diff:')) {
-    state.difficulty = id.slice(5);
-    state.difficultyCfg = DIFFICULTIES[state.difficulty];
-  } else if (id === 'start') {
-    startRun();
-  } else if (id === 'next') {
-    startDepth(state.depth + 1);
-  } else if (id === 'again') {
-    startRun();
-  } else if (id === 'resume') {
-    state.paused = false;
-  } else if (id === 'restart') {
-    startRun();
-  }
-}
-
-window.addEventListener('keydown', (e) => {
-  if (DIR_KEYS[e.code] || e.code === 'Space') e.preventDefault();
-  state.audio.unlock();
-  if (e.code === 'KeyM') {
-    state.audio.toggleMute();
-    return;
-  }
-  if (state.screen === 'title') {
-    if (e.code === 'Enter' || e.code === 'Space') startRun();
-    return;
-  }
-  if (state.screen === 'depthComplete') {
-    if (e.code === 'Enter' || e.code === 'Space') startDepth(state.depth + 1);
-    return;
-  }
-  if (state.screen === 'win') {
-    if (e.code === 'Enter' || e.code === 'Space') startRun();
-    return;
-  }
-  if (e.code === 'Escape' || e.code === 'KeyP') {
-    state.paused = !state.paused;
-    return;
-  }
-  if (state.paused) return;
-  heldKeys.add(e.code);
-  if (e.code === 'KeyT') {
-    state.player.threadOn = !state.player.threadOn;
-    state.audio.playClick();
-  }
-  if (e.code === 'KeyC') dropChalk(state);
-});
-
-window.addEventListener('keyup', (e) => {
-  heldKeys.delete(e.code);
-});
-
-function canvasPos(e) {
-  const rect = canvas.getBoundingClientRect();
+function makeState(seed) {
   return {
-    x: ((e.clientX - rect.left) / rect.width) * VIEW_W,
-    y: ((e.clientY - rect.top) / rect.height) * VIEW_H,
+    seed,
+    rng: makeRng(seed ^ 0x9e3779b9),
+    mode: 'title',           // title | play | pause | map | interstitial | dusk | win
+    difficulty: 'normal',
+    surveyNumber: 1,
+    survey: null,
+    player: null,
+    wardens: [],
+    timeSec: 0,
+    penaltySec: 0,
+    score: 0,
+    results: [],
+    lastResult: null,
+    totalTimeSec: 0,
+    totalSteps: 0,
+    banner: null,
+    compassRoute: [],
+    compassTarget: null,
+    compassShowT: 0,
+    compassCooldownT: 0,
+    chaseBannerShown: false,
+    chaseBannerAt: -99,
+    animT: 0,
+    muted: false,
+    audioCtx: null,
+    shotMode: false,
+    titlePreview: null,
   };
 }
 
-canvas.addEventListener('click', (e) => {
-  state.audio.unlock();
-  const pos = canvasPos(e);
-  for (const b of state.buttons) {
-    if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) {
-      handleButton(b.id);
-      return;
-    }
-  }
-  if (state.screen !== 'playing' || state.paused) return;
-  const cell = screenToCell(state, pos.x, pos.y);
-  if (cell.x < 0 || cell.y < 0 || cell.x >= state.maze.w || cell.y >= state.maze.h) return;
-  if (!state.explored.has(keyOf(cell.x, cell.y))) {
-    state.showCallout('That cell is still unexplored — walk closer first');
-    return;
-  }
-  if (!queuePathTo(state, cell.x, cell.y)) {
-    state.showCallout('No open route to that cell');
-  }
-});
-
-canvas.addEventListener('contextmenu', (e) => {
-  e.preventDefault();
-  if (state.screen !== 'playing' || state.paused) return;
-  const pos = canvasPos(e);
-  const cell = screenToCell(state, pos.x, pos.y);
-  if (cell.x < 0 || cell.y < 0 || cell.x >= state.maze.w || cell.y >= state.maze.h) return;
-  if (state.explored.has(keyOf(cell.x, cell.y))) dropChalk(state, cell.x, cell.y);
-});
-
-canvas.addEventListener('touchstart', (e) => {
-  state.audio.unlock();
-  if (e.touches.length > 0) {
-    const t = e.touches[0];
-    canvas.dispatchEvent(new MouseEvent('click', { clientX: t.clientX, clientY: t.clientY, bubbles: true }));
-  }
-}, { passive: true });
-
-function fitCanvas() {
-  const scale = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
-  canvas.style.width = Math.floor(VIEW_W * scale) + 'px';
-  canvas.style.height = Math.floor(VIEW_H * scale) + 'px';
+function startSurvey(state, n) {
+  state.surveyNumber = n;
+  state.survey = buildSurvey(n, state.seed);
+  state.player = makePlayer(state.survey.start);
+  state.wardens = makeWardens(state.survey, state.rng);
+  state.timeSec = 0;
+  state.penaltySec = 0;
+  state.compassRoute = [];
+  state.compassShowT = 0;
+  state.compassCooldownT = 0;
+  state.chaseBannerShown = false;
+  inkCellsAround(state, state.survey.start.x, state.survey.start.y);
+  state.player.thread = [{ x: state.survey.start.x, y: state.survey.start.y }];
 }
-window.addEventListener('resize', fitCanvas);
-fitCanvas();
 
-function update(dt) {
-  if (state.frozen) return;
-  state.time += dt;
-  if (state.calloutTimer > 0) state.calloutTimer -= dt;
-  if (state.hurtFlash > 0) state.hurtFlash = Math.max(0, state.hurtFlash - dt * 1.4);
-  for (const f of state.floaters) f.age += dt;
-  state.floaters = state.floaters.filter((f) => f.age < 1.6);
-  if (state.keyFlash) {
-    state.keyFlash.age += dt;
-    if (state.keyFlash.age >= 0.9) state.keyFlash = null;
+function startExpedition(state) {
+  state.score = 0;
+  state.results = [];
+  state.totalTimeSec = 0;
+  state.totalSteps = 0;
+  startSurvey(state, 1);
+  state.mode = 'play';
+  showBanner(state, 'SURVEY 1 — reach the gold EXIT gate', 'info', 3);
+}
+
+function surveyScore(state) {
+  const s = state.survey;
+  const totalTime = state.timeSec + state.penaltySec;
+  const underPar = Math.max(0, Math.round(s.parSec - totalTime));
+  return 1000 + underPar * 10 + chartedPercent(state) * 5 + Math.round(state.player.daylight) * 2;
+}
+
+function completeSurvey(state) {
+  const s = state.survey;
+  const totalTime = state.timeSec + state.penaltySec;
+  const score = surveyScore(state);
+  const result = {
+    survey: state.surveyNumber,
+    timeSec: Math.round(totalTime),
+    parSec: s.parSec,
+    steps: state.player.steps,
+    chartedPct: chartedPercent(state),
+    daylightLeft: Math.round(state.player.daylight),
+    score,
+  };
+  state.results[state.surveyNumber - 1] = result;
+  state.lastResult = result;
+  state.score += score;
+  state.totalTimeSec += totalTime;
+  state.totalSteps += state.player.steps;
+  if (state.surveyNumber >= 8) {
+    state.mode = 'win';
+    playSound(state, 'win');
+  } else {
+    state.mode = 'interstitial';
+    playSound(state, 'gate');
   }
-  if (state.screen !== 'playing' || state.paused) return;
+}
 
-  state.runTime += dt;
-  state.depthTime += dt;
-  const p = state.player;
-  p.oil = Math.max(0, p.oil - state.difficultyCfg.oilDrain * dt);
-  state.lanternRadius = lanternRadius(p.oil);
+function duskFell(state) {
+  state.mode = 'dusk';
+  playSound(state, 'dusk');
+}
 
-  // Held-key movement feeds the step queue continuously.
-  if (!p.moving && p.pathQueue.length === 0) {
-    for (const code of heldKeys) {
-      const dir = DIR_KEYS[code];
-      if (dir) {
-        queueStep(state, dir[0], dir[1]);
-        break;
-      }
-    }
-  }
+function retryAfterDusk(state) {
+  const charted = state.survey.charted;
+  const pins = state.survey.pins;
+  const keyTaken = state.survey.key ? state.survey.key.taken : false;
+  const flasksTaken = state.survey.flasks.map(f => f.taken);
+  const stepsBefore = state.player.steps;
+  startSurvey(state, state.surveyNumber);
+  state.survey.charted = charted;
+  state.survey.pins = pins;
+  if (state.survey.key) state.survey.key.taken = keyTaken;
+  state.player.hasKey = keyTaken;
+  state.survey.flasks.forEach((f, i) => { f.taken = !!flasksTaken[i]; });
+  state.player.steps = stepsBefore;
+  state.penaltySec += MERIDIAN.tuning.duskRetryPenaltySec;
+  state.mode = 'play';
+  showBanner(state, 'DAWN — retry at +' + MERIDIAN.tuning.duskRetryPenaltySec + 's; inked ground stays inked', 'gold', 3.5);
+}
 
+function updateGame(state, dt) {
+  state.animT += dt;
+  updateBanner(state, dt);
+  if (state.mode !== 'play') return;
+  state.timeSec += dt;
+  if (state.compassShowT > 0) state.compassShowT -= dt;
+  if (state.compassCooldownT > 0) state.compassCooldownT -= dt;
   updatePlayer(state, dt);
-  computeVisibility(state);
-  const caught = updateWisps(state, dt);
-  if (caught) wispCaught();
-
-  // Smooth camera follow.
-  const tx = p.fx + 0.5;
-  const ty = p.fy + 0.5;
-  state.camera.x += (tx - state.camera.x) * Math.min(1, dt * 8);
-  state.camera.y += (ty - state.camera.y) * Math.min(1, dt * 8);
+  if (state.mode !== 'play') return; // dusk or gate may have fired
+  updateWardens(state, dt);
 }
 
-function render() {
-  state.buttons = [];
-  if (state.screen === 'title') {
-    drawTitleScreen(ctx, state);
+function renderGame(ctx, state) {
+  switch (state.mode) {
+    case 'title': drawTitleScreen(ctx, state); break;
+    case 'map': drawSurveyChartView(ctx, state); break;
+    case 'interstitial': drawInterstitial(ctx, state); break;
+    case 'dusk': drawDuskScreen(ctx, state); break;
+    case 'win': drawWinScreen(ctx, state); break;
+    default: drawPlayScreen(ctx, state); break;
+  }
+}
+
+// ---- Input ----
+
+const KEY_DIRS = {
+  ArrowUp: 'n', KeyW: 'n',
+  ArrowRight: 'e', KeyD: 'e',
+  ArrowDown: 's', KeyS: 's',
+  ArrowLeft: 'w', KeyA: 'w',
+};
+
+function onKeyDown(state, ev) {
+  const code = ev.code;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(code)) {
+    ev.preventDefault();
+  }
+  ensureAudio(state);
+
+  if (state.mode === 'title') {
+    if (code === 'Digit1') state.difficulty = 'calm';
+    if (code === 'Digit2') state.difficulty = 'normal';
+    if (code === 'Digit3') state.difficulty = 'harsh';
+    if (code === 'Enter' || code === 'Space') startExpedition(state);
     return;
   }
-  drawWorld(ctx, state);
-  drawMinimap(ctx, state, VIEW_W - 262, 96, 240);
-  drawHUD(ctx, state);
-  if (state.screen === 'depthComplete') drawDepthComplete(ctx, state);
-  if (state.screen === 'win') drawWinScreen(ctx, state);
-  if (state.paused) drawPause(ctx, state);
+  if (state.mode === 'interstitial') {
+    if (code === 'Enter' || code === 'Space') {
+      startSurvey(state, state.surveyNumber + 1);
+      state.mode = 'play';
+      showBanner(state, 'SURVEY ' + state.surveyNumber + ' — reach the gold EXIT' +
+        (state.survey.cfg.key ? ' (find the KEY)' : ''), 'info', 3);
+    }
+    return;
+  }
+  if (state.mode === 'dusk') {
+    if (code === 'Enter' || code === 'Space') retryAfterDusk(state);
+    return;
+  }
+  if (state.mode === 'win') {
+    if (code === 'Enter' || code === 'Space') {
+      state.mode = 'title';
+      buildTitlePreview(state);
+    }
+    return;
+  }
+  if (state.mode === 'map') {
+    if (code === 'KeyM' || code === 'Escape' || code === 'Tab') state.mode = 'play';
+    return;
+  }
+  if (state.mode === 'pause') {
+    if (code === 'Escape' || code === 'KeyP') state.mode = 'play';
+    if (code === 'KeyM') state.mode = 'map';
+    if (code === 'KeyR') { startSurvey(state, state.surveyNumber); state.mode = 'play'; }
+    return;
+  }
+  // play mode
+  if (KEY_DIRS[code]) {
+    state.player.heldDir = KEY_DIRS[code];
+    state.player.pathQueue = [];
+    return;
+  }
+  switch (code) {
+    case 'KeyT': toggleThread(state); break;
+    case 'KeyC': dropSurveyPin(state); break;
+    case 'KeyF': case 'Space': useCompass(state); break;
+    case 'KeyM': case 'Tab': state.mode = 'map'; break;
+    case 'Escape': case 'KeyP': state.mode = 'pause'; break;
+    case 'KeyR': startSurvey(state, state.surveyNumber); break;
+    case 'KeyX': state.muted = !state.muted; break;
+    default: break;
+  }
 }
 
-// Boot: a backdrop depth exists even on the title screen.
-startDepth(1);
-state.screen = 'title';
-if (shotParam) {
-  applyShotPreset(state, shotParam, baseSeed);
+function onKeyUp(state, ev) {
+  if (KEY_DIRS[ev.code] && state.player && state.player.heldDir === KEY_DIRS[ev.code]) {
+    state.player.heldDir = null;
+  }
 }
 
-let lastTs = 0;
-function loop(ts) {
-  const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
-  lastTs = ts;
-  update(dt);
-  render();
-  requestAnimationFrame(loop);
+function canvasCellFromEvent(state, canvas, ev) {
+  const rect = canvas.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * (MERIDIAN.stageW / rect.width);
+  const y = (ev.clientY - rect.top) * (MERIDIAN.stageH / rect.height);
+  const geo = boardGeometry(state);
+  const cx = Math.floor((x - geo.ox) / geo.cell);
+  const cy = Math.floor((y - geo.oy) / geo.cell);
+  if (cx < 0 || cy < 0 || cx >= state.survey.maze.w || cy >= state.survey.maze.h) return null;
+  return { x: cx, y: cy, px: x, py: y };
 }
-requestAnimationFrame(loop);
+
+function onCanvasClick(state, canvas, ev) {
+  ensureAudio(state);
+  if (state.mode === 'title') {
+    const rect = canvas.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) * (MERIDIAN.stageW / rect.width);
+    const y = (ev.clientY - rect.top) * (MERIDIAN.stageH / rect.height);
+    const diffs = ['calm', 'normal', 'harsh'];
+    diffs.forEach((d, i) => {
+      const bx = 724 + i * 168;
+      if (x >= bx && x <= bx + 152 && y >= 520 && y <= 560) state.difficulty = d;
+    });
+    if (x >= 724 && x <= 1220 && y >= 576 && y <= 624) startExpedition(state);
+    return;
+  }
+  if (state.mode !== 'play') return;
+  const cell = canvasCellFromEvent(state, canvas, ev);
+  if (!cell) return;
+  if (ev.button === 2) {
+    dropSurveyPin(state);
+    return;
+  }
+  setClickWalkTarget(state, cell.x, cell.y);
+}
+
+function buildTitlePreview(state) {
+  const survey = buildSurvey(1, state.seed);
+  const player = makePlayer(survey.start);
+  const wardens = makeWardens(survey, state.rng);
+  const holder = { survey, player, wardens, compassShowT: 0, compassRoute: [] };
+  chartAlongPath(holder, survey.solution, 0.55);
+  stagePlayerOnPath(holder, survey.solution, 0.45);
+  state.titlePreview = holder;
+}
+
+// ---- Boot ----
+
+function bootMeridian() {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  const seed = seedFromQuery();
+  const state = makeState(seed);
+  startSurvey(state, 1);
+  buildTitlePreview(state);
+  const shot = shotFromQuery();
+  const staged = applyShotPreset(state, shot);
+  if (!staged) state.mode = 'title';
+
+  window.addEventListener('keydown', ev => onKeyDown(state, ev));
+  window.addEventListener('keyup', ev => onKeyUp(state, ev));
+  canvas.addEventListener('mousedown', ev => onCanvasClick(state, canvas, ev));
+  canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+
+  // Exposed for headless play-tests.
+  window.__meridian = { state, startExpedition, startSurvey, useCompass, dropSurveyPin, setClickWalkTarget };
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (!state.shotMode) updateGame(state, dt);
+    else { state.animT += dt; }
+    renderGame(ctx, state);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+document.addEventListener('DOMContentLoaded', bootMeridian);
