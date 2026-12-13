@@ -1,162 +1,192 @@
-// Player movement (smooth tweened grid steps), Ariadne thread, chalk marks
-// and lantern oil. The main loop owns the state object; these helpers move it.
+// player.js: the surveyor — cell-to-cell movement, route thread, survey
+// pins, daylight, checkpoints, key and flask pickups, gate rules.
 
-import { canStep, findPath, keyOf } from './pathfinding.js';
-import { PLAYER_SPEED, MAX_CHALK, THREAD_CAPACITY, THREAD_REFILL, OIL_MAX } from './config.js';
+'use strict';
 
-export function createPlayer(start) {
+function makePlayer(start) {
   return {
-    gx: start.x,
-    gy: start.y,
-    fx: start.x,
-    fy: start.y,
-    tx: start.x,
-    ty: start.y,
+    cx: start.x, cy: start.y,       // current cell
+    tx: start.x, ty: start.y,       // cell being walked into
+    px: start.x, py: start.y,       // smooth position in cell units
     moving: false,
-    pathQueue: [],
+    moveT: 0,
+    facing: 'e',
     steps: 0,
-    oil: OIL_MAX,
+    pathQueue: [],                  // click-to-walk route
+    heldDir: null,
     hasKey: false,
+    daylight: MERIDIAN.tuning.daylightMax,
     threadOn: true,
-    trail: [{ x: start.x, y: start.y }],
-    threadCapacity: THREAD_CAPACITY,
-    chalk: [],
+    thread: [],                     // walked cells, newest last
+    threadCapacity: MERIDIAN.tuning.threadBaseCapacity,
     checkpoint: { x: start.x, y: start.y },
-    invuln: 0,
-    bumpShake: 0,
-    facing: 1,
+    invulnerableT: 0,
+    walkPhase: 0,
   };
 }
 
-export function queueStep(state, dx, dy) {
+function playerEnterCell(state, x, y) {
   const p = state.player;
-  if (p.moving) {
-    p.pathQueue = [{ x: p.tx + dx, y: p.ty + dy }];
-    return;
-  }
-  p.pathQueue = [{ x: p.gx + dx, y: p.gy + dy }];
-}
-
-// Click-to-walk: BFS from the player's current target cell to the clicked one.
-export function queuePathTo(state, tx, ty) {
-  const p = state.player;
-  const sx = p.moving ? p.tx : p.gx;
-  const sy = p.moving ? p.ty : p.gy;
-  const path = findPath(state.maze, sx, sy, tx, ty);
-  if (!path || path.length < 2) return false;
-  p.pathQueue = path.slice(1);
-  return true;
-}
-
-function beginStep(state, nx, ny) {
-  const p = state.player;
-  p.tx = nx;
-  p.ty = ny;
-  p.moving = true;
-  if (nx > p.gx) p.facing = 1;
-  if (nx < p.gx) p.facing = -1;
-}
-
-function arriveCell(state) {
-  const p = state.player;
-  p.gx = p.tx;
-  p.gy = p.ty;
-  p.fx = p.tx;
-  p.fy = p.ty;
-  p.moving = false;
+  const s = state.survey;
+  p.cx = x; p.cy = y;
   p.steps += 1;
-  // Ariadne thread: remember the walked route, trimmed to held capacity.
-  const last = p.trail[p.trail.length - 1];
-  if (!last || last.x !== p.gx || last.y !== p.gy) {
-    p.trail.push({ x: p.gx, y: p.gy });
-    while (p.trail.length > p.threadCapacity) p.trail.shift();
+  inkCellsAround(state, x, y);
+
+  // Route thread: remember the walk back to the start, trimmed to ink.
+  p.thread.push({ x, y });
+  while (p.thread.length > p.threadCapacity) p.thread.shift();
+
+  // Brass key pickup.
+  if (s.key && !s.key.taken && s.key.x === x && s.key.y === y) {
+    s.key.taken = true;
+    p.hasKey = true;
+    showBanner(state, 'BRASS KEY TAKEN — the EXIT gate will open', 'good', 3);
+    playSound(state, 'key');
   }
-  state.onPlayerEnterCell(p.gx, p.gy);
-}
 
-// Returns true when a wall bump happened this frame.
-export function updatePlayer(state, dt) {
-  const p = state.player;
-  let bumped = false;
-  if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
-  if (p.bumpShake > 0) p.bumpShake = Math.max(0, p.bumpShake - dt * 6);
-
-  if (!p.moving && p.pathQueue.length > 0) {
-    const next = p.pathQueue[0];
-    const dx = next.x - p.gx;
-    const dy = next.y - p.gy;
-    if (Math.abs(dx) + Math.abs(dy) === 1 && canStep(state.maze, p.gx, p.gy, dx, dy)) {
-      p.pathQueue.shift();
-      beginStep(state, next.x, next.y);
-      state.audio.playStep();
-    } else {
-      p.pathQueue.shift();
-      if (Math.abs(dx) + Math.abs(dy) === 1) {
-        bumped = true;
-        p.bumpShake = 1;
-        state.audio.playBump();
-      }
+  // Ink flask: daylight + thread ink + checkpoint.
+  for (const f of s.flasks) {
+    if (!f.taken && f.x === x && f.y === y) {
+      f.taken = true;
+      p.daylight = Math.min(MERIDIAN.tuning.daylightMax, p.daylight + MERIDIAN.tuning.flaskDaylight);
+      p.threadCapacity += MERIDIAN.tuning.flaskInkCapacity;
+      p.checkpoint = { x, y };
+      showBanner(state, 'INK FLASK: +' + MERIDIAN.tuning.flaskDaylight + ' daylight, checkpoint set', 'good', 3);
+      playSound(state, 'flask');
     }
   }
 
-  if (p.moving) {
-    const speed = PLAYER_SPEED * dt;
-    const dx = p.tx - p.fx;
-    const dy = p.ty - p.fy;
-    const dist = Math.hypot(dx, dy);
-    if (dist <= speed) {
-      arriveCell(state);
+  // Exit gate.
+  if (s.exit.x === x && s.exit.y === y) {
+    if (s.cfg.key && !p.hasKey) {
+      showBanner(state, 'GATE LOCKED — find the brass KEY first', 'bad', 3);
+      playSound(state, 'locked');
     } else {
-      p.fx += (dx / dist) * speed;
-      p.fy += (dy / dist) * speed;
+      completeSurvey(state);
     }
   }
-  return bumped;
 }
 
-export function dropChalk(state, x, y) {
+function tryStartStep(state, dirName) {
   const p = state.player;
-  const cx = x === undefined ? p.gx : x;
-  const cy = y === undefined ? p.gy : y;
-  const existing = p.chalk.findIndex((c) => c.x === cx && c.y === cy);
-  if (existing >= 0) {
-    p.chalk.splice(existing, 1);
-    state.audio.playPickup();
-    return true;
-  }
-  if (p.chalk.length >= MAX_CHALK) {
-    state.showCallout('Chalk pouch empty — pick a mark back up (C on it)');
+  const s = state.survey;
+  if (p.moving) return false;
+  if (!canStep(s.maze, p.cx, p.cy, dirName)) {
+    playSound(state, 'bump');
     return false;
   }
-  p.chalk.push({ x: cx, y: cy });
-  state.audio.playPickup();
+  const d = DIRS.find(dd => dd.name === dirName);
+  p.tx = p.cx + d.dx;
+  p.ty = p.cy + d.dy;
+  p.facing = dirName;
+  p.moving = true;
+  p.moveT = 0;
   return true;
 }
 
-export function refillFromFlask(state) {
+function updatePlayer(state, dt) {
   const p = state.player;
-  p.threadCapacity += THREAD_REFILL;
-  p.checkpoint = { x: p.gx, y: p.gy };
+  const diff = MERIDIAN.difficulties[state.difficulty];
+
+  if (p.invulnerableT > 0) p.invulnerableT -= dt;
+
+  // Daylight drains: wrong turns cost the day.
+  p.daylight -= diff.daylightDrain * dt * (100 / Math.max(60, state.survey.parSec * 1.6));
+  if (p.daylight <= 0) {
+    p.daylight = 0;
+    duskFell(state);
+    return;
+  }
+
+  if (!p.moving) {
+    if (p.pathQueue.length > 0) {
+      const next = p.pathQueue[0];
+      const dir = directionBetween(p.cx, p.cy, next.x, next.y);
+      if (dir && tryStartStep(state, dir)) {
+        p.pathQueue.shift();
+      } else {
+        p.pathQueue = [];
+      }
+    } else if (p.heldDir) {
+      tryStartStep(state, p.heldDir);
+    }
+  }
+
+  if (p.moving) {
+    p.moveT += dt * MERIDIAN.tuning.playerCellsPerSec;
+    p.walkPhase += dt * 14;
+    const t = Math.min(1, p.moveT);
+    p.px = p.cx + (p.tx - p.cx) * t;
+    p.py = p.cy + (p.ty - p.cy) * t;
+    if (t >= 1) {
+      p.moving = false;
+      p.px = p.tx; p.py = p.ty;
+      playerEnterCell(state, p.tx, p.ty);
+    }
+  }
 }
 
-export function knockBackToCheckpoint(state) {
+function directionBetween(x1, y1, x2, y2) {
+  for (const d of DIRS) {
+    if (x1 + d.dx === x2 && y1 + d.dy === y2) return d.name;
+  }
+  return null;
+}
+
+function setClickWalkTarget(state, x, y) {
   const p = state.player;
-  p.gx = p.checkpoint.x;
-  p.gy = p.checkpoint.y;
-  p.fx = p.gx;
-  p.fy = p.gy;
-  p.tx = p.gx;
-  p.ty = p.gy;
+  const path = bfsPath(state.survey.maze, p.cx, p.cy, x, y);
+  if (!path || path.length < 2) return;
+  p.pathQueue = path.slice(1);
+  p.heldDir = null;
+  playSound(state, 'click');
+}
+
+function dropSurveyPin(state) {
+  const p = state.player;
+  const s = state.survey;
+  const existing = s.pins.findIndex(pin => pin.x === p.cx && pin.y === p.cy);
+  if (existing >= 0) {
+    s.pins.splice(existing, 1);
+    playSound(state, 'pin');
+    return;
+  }
+  if (s.pins.length >= MERIDIAN.tuning.maxPins) {
+    showBanner(state, 'PIN LIMIT ' + MERIDIAN.tuning.maxPins + ' — walk to a pin and press C to lift it', 'bad', 2.5);
+    return;
+  }
+  s.pins.push({ x: p.cx, y: p.cy, n: s.pins.length + 1 });
+  playSound(state, 'pin');
+}
+
+function toggleThread(state) {
+  state.player.threadOn = !state.player.threadOn;
+  playSound(state, 'click');
+}
+
+function useCompass(state) {
+  if (state.compassCooldownT > 0) {
+    showBanner(state, 'COMPASS RESETTING — ' + Math.ceil(state.compassCooldownT) + 's', 'bad', 1.5);
+    return;
+  }
+  const route = compassRouteFor(state);
+  state.compassRoute = route.path;
+  state.compassTarget = route.target;
+  state.compassShowT = MERIDIAN.tuning.compassShowSec;
+  state.compassCooldownT = MERIDIAN.tuning.compassCooldownSec;
+  state.penaltySec += MERIDIAN.tuning.compassPenaltySec;
+  showBanner(state, 'COMPASS ROUTE to ' + route.target.label + ' shown (+' +
+    MERIDIAN.tuning.compassPenaltySec + 's cost)', 'gold', 3);
+  playSound(state, 'compass');
+}
+
+function knockPlayerToCheckpoint(state, reason) {
+  const p = state.player;
+  p.cx = p.checkpoint.x; p.cy = p.checkpoint.y;
+  p.tx = p.cx; p.ty = p.cy; p.px = p.cx; p.py = p.cy;
   p.moving = false;
   p.pathQueue = [];
-  p.invuln = 2.5;
-  p.trail = [{ x: p.gx, y: p.gy }];
-}
-
-export function threadCells(player) {
-  return player.threadOn ? player.trail : [];
-}
-
-export function chalkSet(player) {
-  return new Set(player.chalk.map((c) => keyOf(c.x, c.y)));
+  p.invulnerableT = MERIDIAN.tuning.invulnerableSec;
+  inkCellsAround(state, p.cx, p.cy);
+  showBanner(state, reason, 'bad', 3.5);
 }
