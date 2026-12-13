@@ -1,111 +1,124 @@
-// Wisp AI: patrol between waypoints with BFS paths; chase the player when
-// the BFS distance through corridors is within sight range.
+// wisps.js: the Drift Wardens — patrol waypoints, chase on corridor sight,
+// and a touch with a named cost (+10s, -15 daylight, back to checkpoint).
 
-import { bfsDistances, findPath, keyOf } from './pathfinding.js';
-import { WISP_SIGHT } from './config.js';
+'use strict';
 
-export function createWisps(maze, depthCfg, rng) {
-  const wisps = [];
-  const dist = bfsDistances(maze, maze.start.x, maze.start.y);
-  const spawnPool = maze.waypoints
-    .filter((w) => dist[w.y][w.x] > 8)
-    .concat([{ x: maze.gate.x, y: maze.gate.y }]);
-  for (let i = 0; i < depthCfg.wisps; i++) {
-    const spot = spawnPool[i % spawnPool.length] || { x: maze.w - 1, y: 0 };
-    wisps.push({
-      gx: spot.x,
-      gy: spot.y,
-      fx: spot.x,
-      fy: spot.y,
-      tx: spot.x,
-      ty: spot.y,
-      moving: false,
-      path: [],
-      mode: 'patrol',
-      waypointIdx: i % Math.max(1, maze.waypoints.length),
-      speed: depthCfg.wispSpeed * (0.92 + i * 0.06),
-      trail: [],
-      alert: 0,
-      warnCooldown: 0,
-    });
-  }
-  return wisps;
+function makeWardens(survey, rng) {
+  return survey.wardenPosts.map((post, i) => ({
+    id: i,
+    cx: post.x, cy: post.y,
+    tx: post.x, ty: post.y,
+    px: post.x, py: post.y,
+    moving: false,
+    moveT: 0,
+    mode: 'patrol',          // 'patrol' | 'chase'
+    pathQueue: [],
+    waypoint: null,
+    repickT: rng() * 2,
+    alarmPhase: rng() * Math.PI * 2,
+  }));
 }
 
-function nextPatrolPath(state, wisp) {
-  const maze = state.maze;
-  if (maze.waypoints.length === 0) return;
-  wisp.waypointIdx = (wisp.waypointIdx + 1) % maze.waypoints.length;
-  const target = maze.waypoints[wisp.waypointIdx];
-  const path = findPath(maze, wisp.gx, wisp.gy, target.x, target.y);
-  wisp.path = path ? path.slice(1) : [];
+function pickWardenWaypoint(state, warden) {
+  const maze = state.survey.maze;
+  const dist = bfsDistances(maze, warden.cx, warden.cy);
+  const candidates = maze.cells.filter(c => {
+    const d = dist[cellIndex(maze, c.x, c.y)];
+    return d >= 6 && d <= 16;
+  });
+  if (candidates.length === 0) return;
+  const spot = candidates[Math.floor(state.rng() * candidates.length)];
+  warden.waypoint = { x: spot.x, y: spot.y };
+  const path = bfsPath(maze, warden.cx, warden.cy, spot.x, spot.y);
+  warden.pathQueue = path ? path.slice(1) : [];
 }
 
-function chasePath(state, wisp) {
+function wardenCanSeePlayer(state, warden) {
   const p = state.player;
-  const path = findPath(state.maze, wisp.gx, wisp.gy, p.gx, p.gy);
-  wisp.path = path ? path.slice(1) : [];
+  const d = bfsDistanceBetween(state.survey.maze, warden.cx, warden.cy, p.cx, p.cy);
+  return d >= 0 && d <= MERIDIAN.tuning.wardenSightSteps;
 }
 
-// Returns the wisp that caught the player this frame, or null.
-export function updateWisps(state, dt) {
+function updateWarden(state, warden, dt) {
+  const diff = MERIDIAN.difficulties[state.difficulty];
   const p = state.player;
-  const distFromPlayer = bfsDistances(state.maze, p.gx, p.gy);
-  let caught = null;
+  warden.alarmPhase += dt * 6;
 
-  for (const wisp of state.wisps) {
-    if (wisp.warnCooldown > 0) wisp.warnCooldown -= dt;
-    const sightDist = distFromPlayer[wisp.gy][wisp.gx];
-    const canSee = sightDist <= WISP_SIGHT;
-    const wasChasing = wisp.mode === 'chase';
-    wisp.mode = canSee ? 'chase' : 'patrol';
-    wisp.alert = canSee ? 1 : Math.max(0, wisp.alert - dt * 2);
-    if (canSee && !wasChasing && wisp.warnCooldown <= 0) {
-      state.audio.playWispWarn();
-      wisp.warnCooldown = 2.5;
+  const sees = wardenCanSeePlayer(state, warden);
+  if (sees && warden.mode !== 'chase') {
+    warden.mode = 'chase';
+    warden.pathQueue = [];
+    if (!state.chaseBannerShown || state.timeSec - state.chaseBannerAt > 8) {
+      showBanner(state, 'WARDEN! A touch costs +' + MERIDIAN.tuning.wardenTouchPenaltySec +
+        's and ' + MERIDIAN.tuning.wardenTouchDaylight + ' daylight', 'bad', 3);
+      state.chaseBannerShown = true;
+      state.chaseBannerAt = state.timeSec;
     }
+    playSound(state, 'alarm');
+  } else if (!sees && warden.mode === 'chase') {
+    const d = bfsDistanceBetween(state.survey.maze, warden.cx, warden.cy, p.cx, p.cy);
+    if (d > MERIDIAN.tuning.wardenSightSteps + 3) {
+      warden.mode = 'patrol';
+      warden.pathQueue = [];
+    }
+  }
 
-    if (!wisp.moving) {
-      if (wisp.mode === 'chase') chasePath(state, wisp);
-      else if (wisp.path.length === 0) nextPatrolPath(state, wisp);
-      if (wisp.path.length > 0) {
-        const next = wisp.path.shift();
-        wisp.tx = next.x;
-        wisp.ty = next.y;
-        wisp.moving = true;
+  if (!warden.moving) {
+    if (warden.mode === 'chase') {
+      const path = bfsPath(state.survey.maze, warden.cx, warden.cy, p.cx, p.cy);
+      warden.pathQueue = path ? path.slice(1, 4) : [];
+    } else if (warden.pathQueue.length === 0) {
+      warden.repickT -= dt;
+      if (warden.repickT <= 0) {
+        pickWardenWaypoint(state, warden);
+        warden.repickT = 1 + state.rng() * 2;
       }
     }
-
-    if (wisp.moving) {
-      const speedMul = state.difficultyCfg.wispSpeedMul;
-      const speed = wisp.speed * speedMul * dt;
-      const dx = wisp.tx - wisp.fx;
-      const dy = wisp.ty - wisp.fy;
-      const dist = Math.hypot(dx, dy);
-      if (dist <= speed) {
-        wisp.gx = wisp.tx;
-        wisp.gy = wisp.ty;
-        wisp.fx = wisp.tx;
-        wisp.fy = wisp.ty;
-        wisp.moving = false;
-        if (wisp.mode === 'chase') wisp.path = [];
-      } else {
-        wisp.fx += (dx / dist) * speed;
-        wisp.fy += (dy / dist) * speed;
+    if (warden.pathQueue.length > 0) {
+      const next = warden.pathQueue.shift();
+      const dir = directionBetween(warden.cx, warden.cy, next.x, next.y);
+      if (dir && canStep(state.survey.maze, warden.cx, warden.cy, dir)) {
+        warden.tx = next.x; warden.ty = next.y;
+        warden.moving = true;
+        warden.moveT = 0;
       }
     }
-
-    wisp.trail.push({ x: wisp.fx, y: wisp.fy });
-    if (wisp.trail.length > 14) wisp.trail.shift();
-
-    const touching =
-      Math.hypot(wisp.fx - p.fx, wisp.fy - p.fy) < 0.55 ||
-      (wisp.gx === p.gx && wisp.gy === p.gy);
-    if (touching && p.invuln <= 0) caught = wisp;
   }
-  return caught;
+
+  if (warden.moving) {
+    const speed = warden.mode === 'chase'
+      ? diff.chaseSpeed
+      : MERIDIAN.tuning.wardenPatrolCellsPerSec * diff.wardenSpeed;
+    warden.moveT += dt * speed;
+    const t = Math.min(1, warden.moveT);
+    warden.px = warden.cx + (warden.tx - warden.cx) * t;
+    warden.py = warden.cy + (warden.ty - warden.cy) * t;
+    if (t >= 1) {
+      warden.moving = false;
+      warden.cx = warden.tx; warden.cy = warden.ty;
+      warden.px = warden.cx; warden.py = warden.cy;
+    }
+  }
+
+  // Touch: same cell, named cost, back to the checkpoint.
+  if (p.invulnerableT <= 0 && state.mode === 'play') {
+    const dx = warden.px - p.px, dy = warden.py - p.py;
+    if (dx * dx + dy * dy < 0.22) {
+      state.penaltySec += MERIDIAN.tuning.wardenTouchPenaltySec;
+      p.daylight = Math.max(1, p.daylight - MERIDIAN.tuning.wardenTouchDaylight);
+      playSound(state, 'hit');
+      knockPlayerToCheckpoint(state, 'WARDEN TOUCH: +' + MERIDIAN.tuning.wardenTouchPenaltySec +
+        's, -' + MERIDIAN.tuning.wardenTouchDaylight + ' daylight — back to checkpoint');
+      warden.mode = 'patrol';
+      warden.pathQueue = [];
+    }
+  }
 }
 
-export function wispCellKey(wisp) {
-  return keyOf(wisp.gx, wisp.gy);
+function updateWardens(state, dt) {
+  for (const w of state.wardens) updateWarden(state, w, dt);
+}
+
+function anyWardenChasing(state) {
+  return state.wardens.some(w => w.mode === 'chase');
 }
