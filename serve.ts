@@ -38,5 +38,5 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, () => {
-  console.log('Lanterndeep serving game/ at http://localhost:' + port + '/');
+  console.log('MERIDIAN serving game/ at http://localhost:' + port + '/');
 });
