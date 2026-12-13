@@ -1,4 +1,4 @@
-// Lanterndeep submission program: copies game/ and screenshots/ beside this
+// MERIDIAN submission program: copies game/ and screenshots/ beside this
 // file into the output directory, then writes dossier.json via buildDossier.
 // Deterministic: sorted traversal, no timestamps, byte-identical re-runs.
 
